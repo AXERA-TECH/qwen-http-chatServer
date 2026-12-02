@@ -1,6 +1,6 @@
 # Qwen3 1.7B · AX8850 聊天服务
 
-C++ 服务基于 AXERA ax-llm，使用 AX8850 片上 AX Engine。在 `AX_ENGINE_VIRTUAL_NPU_DISABLE` 模式下加载全 NPU 版模型，模型驻留，只允许一个推理请求占用 NPU。网页和 OpenAI 兼容 API 由同一进程提供。
+本工程为 AX8850 提供 Qwen3-1.7B 对话服务。用户可以通过网页进行流式对话、查看和恢复本地聊天记录，并调整系统提示词、上下文长度、生成长度和思考模式；也可以通过 OpenAI 兼容 API 接入 ChatBox 等客户端。网页还会显示服务状态、内存占用和生成速度，并支持 API Key 认证。
 
 ## 板端入口
 
