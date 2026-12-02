@@ -1,0 +1,14 @@
+[Unit]
+Description=Qwen3 1.7B AX650 chat service
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/wangzizhen/qwen-http-server
+EnvironmentFile=-/root/wangzizhen/qwen-http-server/service.env
+ExecStart=/root/wangzizhen/qwen-http-server/scripts/run-board.sh
+Restart=on-failure
+RestartSec=4
+
+[Install]
+WantedBy=multi-user.target

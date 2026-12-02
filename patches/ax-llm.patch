@@ -1,0 +1,171 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index dac91b7..3b00426 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -41,6 +41,7 @@
+ #include "runner/LLM.hpp"
+ #include "runner/image/sd15_image_generator.hpp"
+ #include "openai_api/server.hpp"
++#include "../../../src/board_web.hpp"
+ #include "runner/utils/memory_utils.hpp"
+ #include "runner/utils/net_utils.hpp"
+ #include "runner/utils/media_fetch.hpp"
+@@ -2641,15 +2642,35 @@ int run_server_mode(const ModelConfig &config, int port)
+     AX_ENGINE_NPU_ATTR_T npu_attr;
+     memset(&npu_attr, 0, sizeof(npu_attr));
+     npu_attr.eHardMode = AX_ENGINE_VIRTUAL_NPU_DISABLE;
+-    AX_SYS_Init();
+-    auto ret = AX_ENGINE_Init(&npu_attr);
+-    if (0 != ret)
++    auto ret = AX_SYS_Init();
++    if (ret != 0)
++    {
++        ALOGE("AX_SYS_Init failed: 0x%x", ret);
++        return ret;
++    }
++    ret = AX_ENGINE_Init(&npu_attr);
++    if (ret != 0)
+     {
++        ALOGE("AX_ENGINE_Init failed with VNPU disabled: 0x%x", ret);
++        AX_SYS_Deinit();
+         return ret;
+     }
++    AX_ENGINE_NPU_ATTR_T actual_npu_attr{};
++    ret = AX_ENGINE_GetVNPUAttr(&actual_npu_attr);
++    if (ret != 0 || actual_npu_attr.eHardMode != AX_ENGINE_VIRTUAL_NPU_DISABLE)
++    {
++        ALOGE("Could not verify full NPU mode: AX_ENGINE_GetVNPUAttr=0x%x, mode=%d",
++              ret, static_cast<int>(actual_npu_attr.eHardMode));
++        AX_ENGINE_Deinit();
++        AX_SYS_Deinit();
++        return ret != 0 ? ret : -1;
++    }
++    ALOGI("AX_ENGINE_GetVNPUAttr verified full NPU mode (VNPU disabled, mode=%d)",
++          static_cast<int>(actual_npu_attr.eHardMode));
+ #endif
+ 
+     g_server.setMaxConcurrency(1);
++    if (const char* api_key = std::getenv("QWEN_API_KEY")) g_server.setApiKey(api_key);
+     g_server.addJsonRoute("GET", "/version", [](const nlohmann::json &, nlohmann::json &out) -> int {
+         const std::string commit = AXLLM_GIT_COMMIT;
+         out["version"] = commit.empty() ? std::string("axllm") : "axllm-" + commit;
+@@ -2968,9 +2989,19 @@ int run_server_mode(const ModelConfig &config, int port)
+             options.extra_fields["thinking_mode"] = thinking_mode_name(llm.getAttr()->generation_thinking_mode);
+             if (config.server_max_output_tokens > 0) options.extra_fields["server_max_output_tokens"] = config.server_max_output_tokens;
+ 
++            std::shared_ptr<BoardWeb> board_web;
++            if (const char* root = std::getenv("QWEN_WEB_ROOT")) {
++                const char* settings_file = std::getenv("QWEN_SETTINGS_FILE");
++                board_web = std::make_shared<BoardWeb>(
++                    root, settings_file ? settings_file : "settings.json", model_name,
++                    llm.getAttr()->max_token_len, llm.getAttr()->prefill_max_token_num,
++                    config.attr.system_prompt);
++                board_web->register_routes(g_server, board_web);
++            }
++
+             const bool single_image_ocr_mode = config.attr.vlm_type == VLMType::PaddleOCRVL;
+             const bool hymt_translation_mode = is_hymt_translation_model(config);
+-            g_server.registerChat(model_name, [&llm, config, single_image_ocr_mode, hymt_translation_mode](const openai_api::ChatRequest &req,
++            g_server.registerChat(model_name, [&llm, config, single_image_ocr_mode, hymt_translation_mode, board_web](const openai_api::ChatRequest &req,
+                                                                                                             std::shared_ptr<openai_api::BaseDataProvider> provider)
+                                   {
+                 if (!provider->is_writable()) {
+@@ -2979,7 +3010,14 @@ int run_server_mode(const ModelConfig &config, int port)
+                 }
+                 std::lock_guard<std::mutex> llm_lock(g_llm_mutex);
+ 
+-                const ThinkingMode request_thinking_mode = resolve_chat_thinking_mode(config, req);
++                if (!provider->is_writable()) return;
++                BoardWeb::ActiveRequest active(board_web.get());
++                const auto board_settings = board_web ? board_web->settings() : nlohmann::json();
++                auto request_thinking_mode = resolve_chat_thinking_mode(config, req);
++                if (board_web && !req.has_enable_thinking && !req.has_thinking_mode) {
++                    request_thinking_mode = board_settings.at("enable_thinking").get<bool>()
++                        ? ThinkingMode::Think : ThinkingMode::NoThink;
++                }
+                 if (request_thinking_mode != ThinkingMode::Unspecified && !llm.TokenizerSupportsThinkingToggle())
+                 {
+                     static std::atomic<bool> warned_unsupported_thinking{false};
+@@ -3105,6 +3143,10 @@ int run_server_mode(const ModelConfig &config, int port)
+                 std::vector<MediaInputs> media_inputs;
+                 std::vector<std::string> temp_files;
+                 std::string parse_err;
++                if (board_web && req.parsed_messages.empty()) {
++                    push_chat_error("invalid_request_error", "messages must contain at least one message");
++                    return;
++                }
+                 if (!handle_api_messages(req.messages, history, &media_inputs, &temp_files, &parse_err,
+                                          request_video_fps(req.raw))) {
+                     ALOGW("Reject chat request: %s", parse_err.c_str());
+@@ -3112,9 +3154,12 @@ int run_server_mode(const ModelConfig &config, int port)
+                     push_chat_error("invalid_request_error", parse_err);
+                     return;
+                 }
+-                // serve mode does NOT inject config.system_prompt: the client controls the
+-                // system message (OpenAI-compatible — no system message means no system block).
+-                // config.system_prompt only applies to interactive `run` mode.
++                if (board_web && std::none_of(history.begin(), history.end(), [](const Content& message) {
++                    return message.role == SYSTEM;
++                })) {
++                    const auto& prompt = board_settings.at("system_prompt").get_ref<const std::string&>();
++                    if (!prompt.empty()) history.insert(history.begin(), {SYSTEM, TEXT, prompt, 0, 0});
++                }
+                 // Native tool calling: tools are rendered by the tokenizer (cleared again when the request
+                 // ends so they never leak into the next one); tool_choice forcing is appended to the last
+                 // user turn so history indices stay aligned with media_inputs.
+@@ -3151,6 +3196,27 @@ int run_server_mode(const ModelConfig &config, int port)
+                     }
+                 }
+                 int output_max_tokens = resolve_chat_output_max_tokens(config, req, llm.getAttr()->max_token_len);
++                if (board_web && media_inputs.empty()) {
++                    if (req.has_max_tokens && req.max_tokens <= 0) {
++                        push_chat_error("invalid_request_error", "max_tokens must be positive");
++                        return;
++                    }
++                    const int context_limit = board_settings.at("context_tokens").get<int>();
++                    const auto prompt_size = llm.TokenizeHistory(history, true).size();
++                    if (prompt_size == 0) {
++                        push_chat_error("invalid_request_error", "The chat messages could not be tokenized");
++                        return;
++                    }
++                    const int prompt_limit = std::min(board_web->prompt_capacity(), context_limit - 1);
++                    if (prompt_size > static_cast<size_t>(prompt_limit)) {
++                        push_chat_error("context_length_exceeded",
++                            "输入和历史共 " + std::to_string(prompt_size) + " tokens，超过当前输入上限 " +
++                            std::to_string(prompt_limit) + "。请缩短输入或开启新对话。");
++                        return;
++                    }
++                    if (!req.has_max_tokens) output_max_tokens = board_settings.at("max_tokens").get<int>();
++                    output_max_tokens = std::min(output_max_tokens, context_limit - static_cast<int>(prompt_size));
++                }
+                 if (hymt_translation_mode) {
+                     std::string hymt_err;
+                     if (!normalize_hymt_translation_request(req, history, media_inputs, hymt_err)) {
+@@ -3201,6 +3267,7 @@ int run_server_mode(const ModelConfig &config, int port)
+                     chunk.usage.prefill_tps = llm.GetLastPrefillTps();
+                     chunk.usage.prefill_tokens = llm.GetLastPrefillTokens();
+                     chunk.obj["finish_reason"] = finish_reason();
++                    if (board_web && llm.GetLastError().empty()) board_web->record(chunk.usage);
+                 };
+ 
+                 // reasoning_content split (vLLM reasoning parser) or, when disabled, the legacy
+@@ -3250,7 +3317,8 @@ int run_server_mode(const ModelConfig &config, int port)
+                         }
+                         push_content(out);
+                     };
+-                    auto callback = [&llm, provider, &stop_filter, &emit](std::string str, float token_per_sec, void *reserve) {
++                    auto callback = [&llm, provider, &stop_filter, &emit, &board_web](std::string str, float token_per_sec, void *) {
++                        if (board_web) board_web->observe_rate(token_per_sec);
+                         if (!provider->is_writable()) {
+                             // client disconnected (or the request timed out): stop decoding early
+                             llm.Stop();
+@@ -3310,7 +3378,8 @@ int run_server_mode(const ModelConfig &config, int port)
+                 } else {
+                     // No streaming, but a callback still watches for stop sequences and a closed connection
+                     // so decoding ends as early as it would when streaming.
+-                    llm.getAttr()->runing_callback = [&llm, provider, &stop_filter](std::string str, float, void *) {
++                    llm.getAttr()->runing_callback = [&llm, provider, &stop_filter, &board_web](std::string str, float token_per_sec, void *) {
++                        if (board_web) board_web->observe_rate(token_per_sec);
+                         if (!provider->is_writable()) { llm.Stop(); return; }
+                         if (!stop_filter.active() || stop_filter.hit()) return;
+                         stop_filter.push(str);

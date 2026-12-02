@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9fbfa">
+  <title>Qwen3-1.7B · 本地对话</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="workspace" id="workspace">
+    <button class="scrim" id="scrim" type="button" aria-label="关闭面板" hidden></button>
+    <aside class="history" id="history-panel" aria-label="聊天记录">
+      <div class="brand"><span class="mark" aria-hidden="true">✦</span><div><strong>Qwen3-1.7B</strong><small>本地对话</small></div></div>
+      <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> 新建对话</button>
+      <h2 class="panel-label">聊天记录</h2>
+      <nav class="sessions" id="sessions" aria-label="历史聊天"></nav>
+      <div class="device"><span class="status-dot" id="device-dot"></span><div><strong>AX8850</strong><small id="device-status">正在连接</small></div></div>
+    </aside>
+
+    <main class="chat">
+      <header class="topbar">
+        <button class="icon-button mobile-history" id="history-toggle" type="button" aria-controls="history-panel" aria-expanded="false" aria-label="聊天记录" title="聊天记录"><span class="history-glyph" aria-hidden="true"></span></button>
+        <div class="model"><strong>Qwen3 1.7B</strong><small id="model-title">新对话</small></div>
+        <div class="telemetry">
+          <div class="metric" id="memory-stat" title="系统内存"><small>内存</small><strong id="memory-value">—</strong></div>
+          <div class="metric cmm-metric" id="cmm-stat" title="NPU 共享内存"><small>CMM</small><strong id="cmm-value">—</strong></div>
+          <div class="metric speed-metric" id="speed-stat" title="模型解码速度"><small>生成速度</small><strong id="speed-value">—</strong></div>
+          <button class="icon-button" id="settings-toggle" type="button" aria-controls="settings-panel" aria-expanded="false" aria-label="模型设置" title="模型设置"><span class="settings-glyph" aria-hidden="true"><i></i><i></i><i></i></span></button>
+        </div>
+      </header>
+
+      <div class="chat-scroll" id="chat-scroll">
+        <section class="welcome" id="welcome" aria-labelledby="welcome-title">
+          <span class="mark hero-mark" aria-hidden="true">✦</span>
+          <h1 id="welcome-title">今天想聊什么？</h1>
+          <p>问问题、理思路，或一起写点东西。</p>
+          <div class="suggestions" aria-label="示例提问">
+            <button type="button" data-prompt="用通俗的话解释什么是向量数据库，并举一个应用例子。"><span aria-hidden="true">◎</span> 解释一个概念</button>
+            <button type="button" data-prompt="用 C++ 写一个移动平均示例，给出完整代码和注释。"><span aria-hidden="true">‹›</span> 写一段代码</button>
+            <button type="button" data-prompt="帮我起草一封简短、有礼貌的项目进度邮件。"><span aria-hidden="true">✎</span> 起草一封邮件</button>
+          </div>
+        </section>
+        <section class="messages" id="messages" aria-label="对话内容"></section>
+      </div>
+
+      <footer class="composer-area">
+        <form class="composer" id="composer">
+          <label class="sr-only" for="prompt">聊天消息</label>
+          <textarea id="prompt" rows="1" placeholder="输入消息…" autocomplete="off"></textarea>
+          <button class="send-button" id="send" type="submit" disabled aria-label="发送消息" title="发送消息"><span class="send-glyph" aria-hidden="true"></span></button>
+        </form>
+        <div class="composer-note" id="composer-note" role="status">Enter 发送 · Shift + Enter 换行</div>
+      </footer>
+    </main>
+
+    <aside class="settings" id="settings-panel" aria-label="模型设置" hidden>
+      <div class="settings-header">
+        <div><h2>模型设置</h2><p>保存后应用到板端服务</p></div>
+        <button type="button" class="icon-button close-settings" id="close-settings" aria-label="关闭设置" title="关闭设置">×</button>
+      </div>
+      <fieldset class="appearance-settings" id="appearance-settings">
+        <legend>网页配色</legend>
+        <div class="theme-options">
+          <label><input class="sr-only" type="radio" name="theme" value="light" checked><span>浅色</span></label>
+          <label><input class="sr-only" type="radio" name="theme" value="dark"><span>深色</span></label>
+        </div>
+      </fieldset>
+      <form class="settings-form" id="settings-form">
+        <div class="setting">
+          <label for="system-prompt">系统提示词</label>
+          <textarea id="system-prompt" rows="5" maxlength="8192" placeholder="例如：请用中文回答，优先给出结论。"></textarea>
+          <small>客户端未提供系统消息时使用。</small>
+        </div>
+        <div class="setting field-row">
+          <div><label for="context-tokens">上下文长度</label><small id="context-hint">单位为 tokens，含输入与输出</small></div>
+          <input type="number" id="context-tokens" min="64" required aria-describedby="context-hint">
+        </div>
+        <div class="setting field-row">
+          <div><label for="max-tokens">默认生成长度</label><small>单位为 tokens</small></div>
+          <input type="number" id="max-tokens" min="1" required>
+        </div>
+        <div class="setting field-row thinking-row">
+          <div><label for="thinking">思考模式</label><small>在回答前生成推理过程</small></div>
+          <input type="checkbox" class="switch" id="thinking" role="switch">
+        </div>
+        <button type="submit" class="save-button" id="save-settings" disabled>保存设置</button>
+        <p class="form-feedback" id="settings-feedback" role="status"></p>
+      </form>
+      <div class="settings-connection">
+        <h3>API 连接</h3>
+        <label for="api-key">API Key <small>按服务配置填写</small></label>
+        <div class="key-field"><input type="password" id="api-key" autocomplete="off" placeholder="可留空"><button type="button" id="apply-key">连接</button></div>
+      </div>
+    </aside>
+  </div>
+</body>
+</html>

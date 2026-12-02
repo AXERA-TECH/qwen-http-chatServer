@@ -1,0 +1,14 @@
+diff --git a/include/openai_api/server.hpp b/include/openai_api/server.hpp
+index 9875678..d4e6d4e 100644
+--- a/include/openai_api/server.hpp
++++ b/include/openai_api/server.hpp
+@@ -243,6 +243,9 @@ public:
+      */
+     using JsonHandler = std::function<int(const nlohmann::json& body, nlohmann::json& out)>;
+     void addJsonRoute(const std::string& method, const std::string& path, JsonHandler handler);
++    void addGetRoute(const std::string& path, httplib::Server::Handler handler) {
++        http_server_.Get(path, std::move(handler));
++    }
+     
+     /**
+      * 检查服务器是否正在运行
